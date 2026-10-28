@@ -15,9 +15,12 @@ def log(msg: str) -> None:
     print(msg, flush=True)
 
 
-def _dated_out_dir(cfg) -> Path:
-    from .paths import run_dir
-    return run_dir(cfg)
+def _run_folder(cfg, args, new: bool = False) -> Path:
+    """New run folder for `run`; for single-step commands the latest run of today (or --run)."""
+    from .paths import resolve_run_dir
+    out = resolve_run_dir(cfg, getattr(args, "run", None), create_new=new)
+    log(f"Run folder     : {out}")
+    return out
 
 
 def _write_list(cfg, out: Path, anums) -> Path:
@@ -54,7 +57,7 @@ def cmd_check(cfg, args) -> int:
     for a in anums:
         log(a)
     if args.write:
-        out = _dated_out_dir(cfg)
+        out = _run_folder(cfg, args)
         log(f"\nList written to {_write_list(cfg, out, anums)}")
     return 0
 
@@ -71,7 +74,7 @@ def cmd_dump(cfg, args) -> int:
     (page_dump.png/.txt in today's folder) - used to learn selectors for a new web page."""
     from .edge import ensure_edge
     from .tableau import dump_page
-    out = _dated_out_dir(cfg)
+    out = _run_folder(cfg, args)
     cdp_url = ensure_edge(cfg, url=args.url, log=log)
     dump_page(cfg, args.url, out, args.tag, cdp_url, wait=args.wait, log=log)
     log(f"Dump written to {out / (args.tag + '.txt')}")
@@ -96,9 +99,8 @@ def cmd_run(cfg, args) -> int:
     from .tableau import fetch_vetting_table
 
     src, anums = _step1(cfg, args.file)
-    out = _dated_out_dir(cfg)
+    out = _run_folder(cfg, args, new=True)
     _write_list(cfg, out, anums)
-    log(f"Output folder  : {out}")
 
     tracker_on = getattr(cfg, "tracker", None) and getattr(cfg.tracker, "enabled", True) and not args.skip_tracker
     fixed = _tracker_dates(cfg, src, args.iab_date) if tracker_on else None
@@ -132,6 +134,12 @@ def cmd_run(cfg, args) -> int:
             if getattr(cfg, "reports", None) and getattr(cfg.reports, "enabled", True) and not args.skip_reports:
                 log("")
                 _step_reports(cfg, tracker_res, out)
+
+    # all steps done: take the RFI workbook out of the inbox and keep it with the run
+    if not args.file:   # only when it came from the inbox
+        from .inbox import archive_input
+        log("")
+        archive_input(src, out, getattr(cfg.input, "after_run", "move"), log=log)
     return 0
 
 
@@ -177,12 +185,12 @@ def _step_reports(cfg, tracker_res, out: Path):
 def cmd_reports(cfg, args) -> int:
     """Step 12 only: DS + SVP reports for given tracking numbers from an updated tracker."""
     from .tracker_step import TrackerResult
-    out = _dated_out_dir(cfg)
+    out = _run_folder(cfg, args)
     tracker = Path(args.tracker) if args.tracker else None
     if tracker is None:
         cands = sorted(out.glob("DV Sponsor Vetting Backlog Tracker *.xlsx"), key=lambda p: p.stat().st_mtime)
         if not cands:
-            raise SystemExit(f"No updated tracker in {out}; pass --tracker <file>")
+            raise SystemExit(f"No updated tracker in {out}; pass --tracker <file> (or --run <folder>)")
         tracker = cands[-1]
     rows = _rows_for_tracking_numbers(cfg, tracker, args.numbers)
     res = TrackerResult(tracker, rows, list(args.numbers))
@@ -205,7 +213,7 @@ def _rows_for_tracking_numbers(cfg, tracker: Path, numbers) -> list[int]:
 
 def cmd_tracker(cfg, args) -> int:
     """Step 11 only: paste rows from a workbook into the tracker copy."""
-    out = _dated_out_dir(cfg)
+    out = _run_folder(cfg, args)
     rows = Path(args.rows) if args.rows else None
     if rows is None:
         # newest vetting_table*.xlsx in today's output folder
@@ -249,8 +257,8 @@ def _step_sharepoint(cfg, out: Path) -> Path:
 
 
 def cmd_sharepoint(cfg, args) -> int:
-    """Step 10 only: download the SharePoint tracker copy into today's folder."""
-    out = _dated_out_dir(cfg)
+    """Step 10 only: download the SharePoint tracker copy into the run folder."""
+    out = _run_folder(cfg, args)
     _step_sharepoint(cfg, out)
     return 0
 
@@ -280,14 +288,16 @@ def main(argv=None) -> int:
     p.add_argument("--iab-date", help="DATE IAB RECEIVED THE CASE, e.g. 10/23/2026 (otherwise asked at start)")
     p.add_argument("--skip-reports", action="store_true", help="skip the DS/SVP report generation")
     p = sub.add_parser("tracker", help="step 11 only: paste rows into the tracker copy")
-    p.add_argument("--rows", help="workbook whose rows to paste (default: newest processed file in today's folder)")
+    p.add_argument("--rows", help="workbook whose rows to paste (default: newest processed file in the run folder)")
     p.add_argument("--file", help="RFI workbook (for the derog date); default: newest in the inbox")
     p.add_argument("--iab-date", help="DATE IAB RECEIVED THE CASE, e.g. 10/23/2026 (otherwise asked)")
     p.add_argument("--reports", action="store_true", help="also run step 12 (DS + SVP reports)")
     p = sub.add_parser("reports", help="step 12 only: DS + SVP reports for given tracking numbers")
     p.add_argument("numbers", nargs="+", help="tracking numbers, e.g. ORR_DS#2009 ORR_DS#2010")
-    p.add_argument("--tracker", help="updated tracker workbook (default: newest in today's folder)")
-    sub.add_parser("sharepoint", help="step 10 only: download the SharePoint tracker copy")
+    p.add_argument("--tracker", help="updated tracker workbook (default: newest in the run folder)")
+    p = sub.add_parser("sharepoint", help="step 10 only: download the SharePoint tracker copy")
+    for name in ("check", "dump", "tracker", "reports", "sharepoint"):
+        sub.choices[name].add_argument("--run", help="run folder to work in (default: latest run of today)")
 
     args = ap.parse_args(argv)
     cfg = load_config(args.config)

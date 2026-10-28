@@ -16,14 +16,19 @@ input:
   sheet: "Person"              # null = first sheet
   column: "UAC A Num"          # header text (case-insensitive); null = first column
   anumber_regex: "\\d{9}"      # what counts as an A-number inside a cell
+  # What happens to the RFI workbook after a successful run:
+  #   move  = into the run folder's input\ (inbox stays clean)   copy = keep in inbox too   leave = do nothing
+  after_run: "move"
 
 output:
-  # Everything the script creates goes under output/<run date>/ :
+  # Everything the script creates goes under output/<date>/run_NN_HHMM/  (one folder per run):
   #   debug/      screenshots + page dumps + a_numbers.txt
   #   downloads/  files fetched (Tableau vetting table, SharePoint tracker copy)
+  #   reports/    DS/ and SVP/ Word documents
   #   top level   processed_portal_data_<stamp>.xlsx and the updated tracker
   root: "output"
   date_format: "%Y-%m-%d"
+  run_dir_format: "run_{n:02d}_{time}"   # {n} = run number that day, {time} = HHMM
   debug_subdir: "debug"
   downloads_subdir: "downloads"
   table_name: "vetting_table.xlsx"   # the Tableau download (Excel - Mjolnir needs .xlsx)

@@ -17,7 +17,9 @@ def newest_file(inbox: str | Path, pattern: str) -> Path:
     files = [p for p in folder.glob(pattern) if p.is_file() and not p.name.startswith("~$")]
     if not files:
         raise FileNotFoundError(f"No files matching {pattern!r} in {folder}")
-    return max(files, key=lambda p: p.stat().st_mtime)
+    # newest by the later of modified / created time: a file copied in from elsewhere keeps its
+    # old "modified" date on Windows, but gets a fresh creation time
+    return max(files, key=lambda p: max(p.stat().st_mtime, p.stat().st_ctime))
 
 
 def open_workbook(path: str | Path, password: str | None):
@@ -77,3 +79,26 @@ def read_anumbers(path: str | Path, password: str | None, sheet: str | None,
         wb.close()
     raw = [v for v in raw if v not in (None, "")]
     return extract_anumbers(raw, pattern), len(raw)
+
+
+def archive_input(src: Path, run_dir: Path, mode: str = "move", log=print) -> Path | None:
+    """After a successful run: move (default) or copy the RFI workbook into <run>/input/.
+    mode 'leave' keeps it in the inbox (useful while testing)."""
+    import shutil
+    mode = (mode or "move").lower()
+    if mode == "leave":
+        return None
+    dest_dir = run_dir / "input"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / src.name
+    if mode == "copy":
+        shutil.copy2(src, dest)
+        log(f"Input copied to : {dest}")
+    else:
+        try:
+            shutil.move(str(src), str(dest))
+            log(f"Input moved to : {dest} (inbox is now clear)")
+        except PermissionError:
+            shutil.copy2(src, dest)
+            log(f"Input copied to : {dest} (could not move - is it open in Excel? it is still in the inbox)")
+    return dest

@@ -56,16 +56,20 @@ The debug profile (`edge.user_data_dir`) remembers both sessions, so this is nor
 ## Daily use
 
 1. Drop the RFI workbook (`RFI_to_NTC_UAC Sponsor MM.DD.YYYY.xlsx`) into `inbox\`.
-   Nothing else goes in `inbox`; only files matching `*RFI*.xlsx` are considered.
+   Nothing else goes in `inbox`; only files matching `*RFI*.xlsx` are considered, and the newest
+   one is used. After a successful run the workbook is moved into the run folder's `input\`, so
+   the inbox is empty again (`input.after_run: copy` or `leave` to change that while testing).
 2. Double-click the Desktop shortcut (or `./run_workflow.bat`). It first asks
 
    `DATE IAB RECEIVED THE CASE (MM/DD/YYYY, 'today', or Enter to leave blank):`
 
    (or pass `--iab-date 10/23/2026` to skip the prompt), then runs all steps unattended.
-3. Everything the run creates is under `output\<run date>\`:
+3. Everything the run creates is under `output\<date>\run_NN_HHMM\` - one folder per run, numbered
+   in the order the workflow was started that day (`run_01_0939`, `run_02_1127`, ...):
 
 ```
-output\2026-10-28\
+output\2026-10-28\run_02_1127\
+  input\        the RFI workbook this run was started from (moved out of the inbox)
   debug\        screenshots + element dumps of the browser steps, a_numbers.txt, report_input_*.xlsx
   downloads\    vetting_table.xlsx (Tableau), DV Sponsor Vetting Backlog Tracker.xlsx (SharePoint copy)
   processed_portal_data_<stamp>.xlsx                    Mjolnir Portal Extractor output
@@ -74,8 +78,9 @@ output\2026-10-28\
   reports\SVP\  ORR_DS#NNNN_Sponsor Vetting Packet.docx
 ```
 
-A second run on the same day gets `_2`, `_3`, ... added to file names instead of overwriting
-(also when a file is locked because it is open in Excel).
+The single-step commands below work inside the **latest run folder of the day** unless you pass
+`--run output\2026-10-28\run_01_0939`; re-running a step in the same run folder replaces that
+step's result.
 
 ## What each step does
 
@@ -97,10 +102,10 @@ $P -m ntc_data_ingest run --skip-mjolnir|--skip-sharepoint|--skip-tracker|--skip
 $P -m ntc_data_ingest run --table path\to\vetting_table.xlsx            # skip Tableau, start at step 7
 $P -m ntc_data_ingest check [--file X]           # step 1 only: print the deduped A-numbers
 $P -m ntc_data_ingest edge                       # open debug Edge on the Tableau page (sign-in)
-$P -m ntc_data_ingest sharepoint                 # step 10 only
-$P -m ntc_data_ingest tracker [--rows processed.xlsx] [--iab-date D] [--reports]   # step 11 (+12)
-$P -m ntc_data_ingest reports ORR_DS#2009 ORR_DS#2010 [--tracker FILE]  # step 12 for given cases
-$P -m ntc_data_ingest dump --url URL             # list a page's buttons/inputs into debug\ (new pages)
+$P -m ntc_data_ingest sharepoint [--run FOLDER]  # step 10 only
+$P -m ntc_data_ingest tracker [--rows processed.xlsx] [--iab-date D] [--reports] [--run FOLDER]   # step 11 (+12)
+$P -m ntc_data_ingest reports ORR_DS#2009 ORR_DS#2010 [--tracker FILE] [--run FOLDER]  # step 12
+$P -m ntc_data_ingest dump --url URL [--run FOLDER]   # list a page's buttons/inputs into debug\
 ```
 
 ## Browser notes
@@ -138,7 +143,7 @@ window; the script waits (`tableau.login_timeout`, `sharepoint.login_timeout`).
 
 ## Troubleshooting
 
-* **Something looks off in the browser steps** - look at `output\<date>\debug\`: `01_dashboard`,
+* **Something looks off in the browser steps** - look at the run's `debug\` folder: `01_dashboard`,
   `02_after_paste`, `03_dialog_open`, `04_after_download_click` (`.png` screenshot + `.txt`
   listing of every visible button/input). `05_timeout` / `03_no_dialog` appear on failure.
 * **Tableau asks to sign in every run** - the debug profile lost its session; sign in once in
@@ -162,11 +167,11 @@ NTC_Data_Ingest\
   setup.bat              one-time: venv + install + shortcut
   run_workflow.bat       daily entry point
   inbox\                 drop the RFI workbook here
-  output\<date>\         everything the run produces (see above)
+  output\<date>\run_NN_HHMM\   everything one run produces (see above)
   src\ntc_data_ingest\
     cli.py               commands and the step chain
     config.py            config loading (relative paths resolved to the project folder)
-    paths.py             output/<date>/{debug,downloads}
+    paths.py             output/<date>/run_NN_HHMM/{debug,downloads}
     inbox.py             step 1  (decrypt + dedupe)
     edge.py              debug Edge over CDP
     tableau.py           steps 2-6
