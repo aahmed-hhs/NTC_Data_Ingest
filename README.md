@@ -1,104 +1,158 @@
 # NTC Data Ingest
 
-RFI workbook (password-protected) → deduped UAC A-numbers → Tableau "Vetting Information"
-dashboard → `vetting_table.xlsx` → Mjolnir Portal Extractor processing (with the RFI workbook
-as the NTC derog sheet) → `processed_portal_data_<stamp>.xlsx`, all in a dated folder.
+Automates the daily NTC derog intake for the Division of Vetting, end to end:
+
+```
+RFI workbook (password-protected)          inbox\*RFI*.xlsx
+  → dedupe the UAC A-numbers
+  → Tableau "Vetting Information": paste the list, download the table as Excel
+  → Mjolnir Portal Extractor (Pending ORR Appointments mode, RFI workbook as NTC derog sheet)
+  → download a copy of the DV Sponsor Vetting Backlog Tracker from SharePoint
+  → append the processed cases to the tracker (tracking numbers, dates, formulas, sibling highlight)
+  → Mjolnir Report Generator: DS and SVP Word reports for the new cases
+```
+
+Project folder: `C:\Users\Ahmed.Ahmed\local_files\projects\NTC_Data_Ingest`
 
 ## One-time setup (Git Bash)
 
 ```bash
-cd /c/Users/Ahmed.Ahmed/local_files/projects/NTC_Data_Ingest
+cd ~/local_files/projects/NTC_Data_Ingest
 ./setup.bat
 ```
 
-This creates `.venv`, installs the package, creates the inbox/output folders from
-`config.yaml`, and puts a **NTC Data Ingest** shortcut on the Desktop.
+Creates `.venv`, installs the package, creates the `inbox`/`output` folders, and puts an
+**NTC Data Ingest** shortcut on the Desktop. Does **not** run `playwright install` (blocked by
+the proxy); the browser steps use the installed Edge over its debugging port.
 
-First time only, sign in to Tableau in the debug Edge profile:
+First time only, sign in to Tableau and SharePoint inside the debug Edge profile:
 
 ```bash
-.venv/Scripts/python.exe -m ntc_data_ingest edge
+.venv/Scripts/python.exe -m ntc_data_ingest edge     # opens the Tableau page - sign in if asked
+.venv/Scripts/python.exe -m ntc_data_ingest sharepoint   # downloads the tracker - sign in if asked
 ```
 
-Sign in when the window opens. The profile remembers the session for later runs.
+The profile (`C:\Users\Ahmed.Ahmed\local_files\edge-debug`) remembers both sessions.
 
 ## Daily use
 
-1. Drop the RFI workbook (`*RFI*.xlsx`) into the project's `inbox` folder (nothing else goes there).
-2. Double-click the Desktop shortcut (or `./run_workflow.bat`). It first asks for
-   **DATE IAB RECEIVED THE CASE** (or pass `--iab-date 10/23/2026`), then runs steps 1-11.
+1. Drop the RFI workbook (`RFI_to_NTC_UAC Sponsor MM.DD.YYYY.xlsx`) into `inbox\`.
+   Nothing else goes in `inbox`; only files matching `*RFI*.xlsx` are considered.
+2. Double-click the Desktop shortcut (or `./run_workflow.bat`). It first asks
+
+   `DATE IAB RECEIVED THE CASE (MM/DD/YYYY, 'today', or Enter to leave blank):`
+
+   (or pass `--iab-date 10/23/2026` to skip the prompt), then runs all steps unattended.
 3. Everything the run creates is under `output\<run date>\`:
 
 ```
 output\2026-10-28\
-  debug\        screenshots + element dumps of the browser steps, a_numbers.txt
+  debug\        screenshots + element dumps of the browser steps, a_numbers.txt, report_input_*.xlsx
   downloads\    vetting_table.xlsx (Tableau), DV Sponsor Vetting Backlog Tracker.xlsx (SharePoint copy)
-  processed_portal_data_<stamp>.xlsx            Mjolnir Portal Extractor output
-  DV Sponsor Vetting Backlog Tracker 2026-10-28.xlsx   tracker with the new rows appended
-  reports\DS\   ORR_DS#NNNN_Pending ORR Appointment.docx   (Mjolnir Report Generator, DS template)
-  reports\SVP\  ORR_DS#NNNN_Sponsor Vetting Packet.docx    (SVP template); SSN verification appended
+  processed_portal_data_<stamp>.xlsx                    Mjolnir Portal Extractor output
+  DV Sponsor Vetting Backlog Tracker 2026-10-28.xlsx    tracker with the new cases appended
+  reports\DS\   ORR_DS#NNNN_Pending ORR Appointment.docx
+  reports\SVP\  ORR_DS#NNNN_Sponsor Vetting Packet.docx
 ```
 
-A second run on the same day adds `_2`, `_3`, ... to file names instead of overwriting.
+A second run on the same day gets `_2`, `_3`, ... added to file names instead of overwriting
+(also when a file is locked because it is open in Excel).
+
+## What each step does
+
+| # | Step | How |
+|---|------|-----|
+| 1 | Read the RFI workbook | `msoffcrypto-tool` opens it with the password in `input.password`; column `UAC A Num` of sheet `Person`. Cells may hold several A-numbers (line breaks); every 9-digit number is kept once, in order. |
+| 2-6 | Tableau | Attaches to debug Edge, fully reloads the dashboard, clicks **Clear List**, pastes the list into the "Copy and Paste UAC Alien Numbers" box with a real paste event, waits for the table, clicks **Download Table**, ticks the "Vetting Table" sheet, picks Excel, clicks Download. Edge is told over CDP to save silently into `downloads\` (bypasses the managed "ask where to save" prompt). If Tableau shows its *Lost connection / Reconnect* banner the sequence is retried on a reloaded page (`tableau.attempts`). |
+| 7-9 | Mjolnir Portal Extractor | No browser: runs `process_portal_data()` with Mjolnir's own venv inside the Mjolnir folder, mode `pending_orr_appointments`, with the RFI workbook as the NTC derog sheet, and writes the same Excel the page's download button gives. |
+| 10 | SharePoint | Opens `.../_layouts/15/download.aspx?UniqueId=<guid>` (derived from the tracker link) in debug Edge; the file lands in `downloads\`. |
+| 11 | Tracker update | Pastes the processed rows under their matching headers (O..AQ) at the first empty row; carries AGE / TENDER AGE FLAG / AGE OUT FLAG / UAC Duplicate A# Flag formulas down; stores DOBs as dates; `DATE DEROG RECEIVED FROM NTC` = date in the RFI file name; `DATE IAB RECEIVED THE CASE` = your answer; thin borders; `TRACKING NUMBER` continues from the highest `ORR_DS#` in the column, same sponsor first+last name = same number; sibling groups get the Color Legend fill (Accent 2 lighter 80 %, stepping to 60 % / 40 % when groups are adjacent). New rows never inherit the status colour of the row above. |
+| 12 | Reports | Runs Mjolnir's Report Generator code twice (DS and SVP templates - newest file matching the pattern in Mjolnir's `Templates` folder), "Append SSN Verification Info" = Yes, filtered to the tracking numbers created in step 11, files named by tracking number. Uses a copy of the tracker (`debug\report_input_*.xlsx`) where the new rows' AGE / flag formulas are replaced by computed values, because a Python-saved workbook has no cached formula results. |
 
 ## Commands
 
 ```bash
-.venv/Scripts/python.exe -m ntc_data_ingest check            # decrypt + dedupe only, no browser
-.venv/Scripts/python.exe -m ntc_data_ingest check --file X   # same, for a specific workbook
-.venv/Scripts/python.exe -m ntc_data_ingest edge             # just open debug Edge on the Tableau page
-.venv/Scripts/python.exe -m ntc_data_ingest run              # full workflow
-.venv/Scripts/python.exe -m ntc_data_ingest run --skip-mjolnir            # stop after the Tableau download
-.venv/Scripts/python.exe -m ntc_data_ingest run --table path\to\vetting_table.xlsx   # Mjolnir step only
-.venv/Scripts/python.exe -m ntc_data_ingest tracker --iab-date 10/23/2026 [--reports]   # step 11 (+12)
-.venv/Scripts/python.exe -m ntc_data_ingest reports ORR_DS#2009 ORR_DS#2010    # step 12 for given cases
-.venv/Scripts/python.exe -m ntc_data_ingest dump --url URL   # list a page's buttons/inputs (new pages)
+P=.venv/Scripts/python.exe
+$P -m ntc_data_ingest run [--iab-date 10/23/2026] [--file RFI.xlsx]     # full workflow (= run_workflow.bat)
+$P -m ntc_data_ingest run --skip-mjolnir|--skip-sharepoint|--skip-tracker|--skip-reports
+$P -m ntc_data_ingest run --table path\to\vetting_table.xlsx            # skip Tableau, start at step 7
+$P -m ntc_data_ingest check [--file X]           # step 1 only: print the deduped A-numbers
+$P -m ntc_data_ingest edge                       # open debug Edge on the Tableau page (sign-in)
+$P -m ntc_data_ingest sharepoint                 # step 10 only
+$P -m ntc_data_ingest tracker [--rows processed.xlsx] [--iab-date D] [--reports]   # step 11 (+12)
+$P -m ntc_data_ingest reports ORR_DS#2009 ORR_DS#2010 [--tracker FILE]  # step 12 for given cases
+$P -m ntc_data_ingest dump --url URL             # list a page's buttons/inputs into debug\ (new pages)
 ```
 
-## Mjolnir step (7-9)
+## Browser notes
 
-Instead of driving the Portal Extractor web page, the workflow runs the same function the
-page calls (`src.portal_extractor.main.process_portal_data`) using Mjolnir's own venv Python
-inside the Mjolnir folder, then writes the Excel exactly like the page's download button
-(sheet "Data", column width 30). Mode is `mjolnir.mode` in config.yaml
-(`release_requests` or `pending_orr_appointments`).
-
-## Report step (12)
-
-Runs Mjolnir's Report Generator code (`define_template` / `define_source`) with Mjolnir's venv,
-once per entry in `reports.runs` (DS and SVP templates, newest file matching the pattern in
-Mjolnir's `Templates` folder), filtered to the tracking numbers created in this run, with
-"Append SSN Verification Info" = Yes. Because a Python-saved workbook has formulas without
-cached values, the run uses a copy of the tracker (in `debug\`) where the new rows' AGE /
-TENDER AGE FLAG / AGE OUT FLAG hold computed values; the tracker itself keeps the formulas.
-
-## How the browser part works
-
-The workflow never launches its own Chromium (blocked by conditional access / proxy).
-It checks whether Edge is already listening on `http://127.0.0.1:9222`; if not, it closes
-Edge and relaunches it with the debug profile in `C:\Users\Ahmed.Ahmed\local_files\edge-debug`,
-then attaches over CDP, navigates to the Tableau URL, pastes the list via the Windows
-clipboard (Ctrl+A, Ctrl+V, Enter), waits until an A-number appears in the table plus a
-settle delay, clicks **Download Table**, and saves the file.
-
-If Edge does not start from the script, start it yourself (Win+R):
+The workflow never launches its own Chromium (blocked by conditional access / the proxy).
+It checks whether Edge is listening on `http://127.0.0.1:9222`; if not, it closes Edge and
+relaunches it with the debug profile, then attaches over CDP. If Edge does not start from the
+script, start it yourself (Win+R):
 
 ```
 msedge --remote-debugging-port=9222 --user-data-dir="C:\Users\Ahmed.Ahmed\local_files\edge-debug"
 ```
 
-and run the workflow again; it reuses that window.
+and run again; the script reuses that window. When a sign-in page appears, sign in in the Edge
+window; the script waits (`tableau.login_timeout`, `sharepoint.login_timeout`).
 
 ## Tuning (config.yaml)
 
 | Key | When to change |
 |---|---|
-| `tableau.paste_box_selector` | box not found / wrong box picked |
-| `tableau.paste_delimiter` | Tableau expects commas instead of line breaks |
-| `tableau.settle_seconds` | table needs more time before downloading |
-| `tableau.dialog_format` | `csv` or `excel` in the Download Crosstab dialog |
-| `tableau.clear_list_button_text` | set to `null` if the list should NOT be cleared before pasting |
-| `tableau.download_button_selector` | button not found by its text |
+| `input.pattern` | which inbox files count as the RFI workbook (`*RFI*.xlsx`) |
 | `output.on_existing` | `suffix` (default) or `overwrite` for same-day reruns |
-| `mjolnir.mode` | Portal Extractor mode: `release_requests` / `pending_orr_appointments` |
-| `mjolnir.enabled` | `false` to stop after the Tableau download |
+| `tableau.attempts`, `tableau.reconnect_wait` | retries after a Tableau "Lost connection" |
+| `tableau.settle_seconds` | extra wait after the table shows data |
+| `tableau.dialog_format` | `excel` (needed by Mjolnir) or `csv` |
+| `tableau.paste_methods` | order of paste strategies if the widget stops accepting the paste event |
+| `mjolnir.mode` | `pending_orr_appointments` (current) or `release_requests` |
+| `sharepoint.url` | the tracker's link (site + sourcedoc GUID are read from it); `download_url` to override |
+| `tracker.tracking_number.group_by` | which columns define a sibling group |
+| `tracker.sibling_fill` | legend colour / disable the highlight |
+| `tracker.ask_iab_date` | `false` to never prompt (then pass `--iab-date` or leave blank) |
+| `reports.runs` | templates, suffixes; `reports.filter_to_new_rows: false` to report on the whole sheet |
+| `*.enabled` | `false` on `mjolnir`, `sharepoint`, `tracker`, `reports` to stop the chain early |
+
+## Troubleshooting
+
+* **Something looks off in the browser steps** - look at `output\<date>\debug\`: `01_dashboard`,
+  `02_after_paste`, `03_dialog_open`, `04_after_download_click` (`.png` screenshot + `.txt`
+  listing of every visible button/input). `05_timeout` / `03_no_dialog` appear on failure.
+* **Tableau asks to sign in every run** - the debug profile lost its session; sign in once in
+  that window (never run it InPrivate).
+* **Tableau "Lost connection"** - handled automatically (Reconnect, then reload and retry); if it
+  still fails three times in a row the server is having problems.
+* **The processed rows don't line up in the tracker** - the Mjolnir mode must be
+  `pending_orr_appointments` for the "Pending ORR Appointments" sheet.
+* **Reports show a blank age** - the report step must run from the workflow (it prepares the
+  values); don't point Mjolnir's web page at a tracker saved by this tool without opening and
+  saving it in Excel first.
+* Saving through Python drops the SharePoint sensitivity-label metadata and print settings of the
+  tracker copy; everything visible in Excel (sheets, formulas, validations, conditional formats,
+  pivot) is preserved.
+
+## Layout
+
+```
+NTC_Data_Ingest\
+  config.yaml            all settings (paths are relative to this folder)
+  setup.bat              one-time: venv + install + shortcut
+  run_workflow.bat       daily entry point
+  inbox\                 drop the RFI workbook here
+  output\<date>\         everything the run produces (see above)
+  src\ntc_data_ingest\
+    cli.py               commands and the step chain
+    config.py            config loading (relative paths resolved to the project folder)
+    paths.py             output/<date>/{debug,downloads}
+    inbox.py             step 1  (decrypt + dedupe)
+    edge.py              debug Edge over CDP
+    tableau.py           steps 2-6
+    downloads.py         silent download capture shared by the browser steps
+    mjolnir_step.py      steps 7-9  (+ _mjolnir_runner.py, run with Mjolnir's venv)
+    sharepoint_step.py   step 10
+    tracker_step.py      step 11
+    reports_step.py      step 12 (+ _mjolnir_reports.py, run with Mjolnir's venv)
+```
