@@ -12,18 +12,37 @@ RFI workbook (password-protected)          inbox\*RFI*.xlsx
   → Mjolnir Report Generator: DS and SVP Word reports for the new cases
 ```
 
-Project folder: `C:\Users\Ahmed.Ahmed\local_files\projects\NTC_Data_Ingest`
+## Requirements
+
+* Windows PC with Python 3.9+ (`py -3`), Microsoft Edge, Excel, and Git Bash.
+* A local clone of the **Mjolnir** repo with its `.venv` created (the Portal Extractor and
+  Report Generator steps run Mjolnir's own code with Mjolnir's Python).
+* Access to the Tableau "Vetting Information" dashboard and the DV Sponsor Vetting Backlog
+  Tracker on SharePoint with your own account.
 
 ## One-time setup (Git Bash)
 
-```bash
-cd ~/local_files/projects/NTC_Data_Ingest
-./setup.bat
-```
+1. Open `config.yaml` and set the few machine-specific values:
 
-Creates `.venv`, installs the package, creates the `inbox`/`output` folders, and puts an
-**NTC Data Ingest** shortcut on the Desktop. Does **not** run `playwright install` (blocked by
-the proxy); the browser steps use the installed Edge over its debugging port.
+   | Key | Set to |
+   |---|---|
+   | `mjolnir.root` | folder of your Mjolnir clone (its `.venv\Scripts\python.exe` is used) |
+   | `edge.user_data_dir` | any local folder for the dedicated "debug" Edge profile, e.g. `C:\<local>\edge-debug` (pick a folder that is **not** synced by OneDrive) |
+   | `edge.exe` | path to `msedge.exe` if it is not in the default location |
+   | `edge.downloads_dir` | your Downloads folder (fallback only) |
+   | `input.password` | password of the RFI workbook |
+
+   `inbox` and `output` stay relative, inside the project folder.
+
+2. In the project folder:
+
+   ```bash
+   ./setup.bat
+   ```
+
+   Creates `.venv`, installs the package, creates the `inbox`/`output` folders, and puts an
+   **NTC Data Ingest** shortcut on the Desktop. Does **not** run `playwright install` (blocked by
+   the proxy); the browser steps use the installed Edge over its debugging port.
 
 First time only, sign in to Tableau and SharePoint inside the debug Edge profile:
 
@@ -32,7 +51,7 @@ First time only, sign in to Tableau and SharePoint inside the debug Edge profile
 .venv/Scripts/python.exe -m ntc_data_ingest sharepoint   # downloads the tracker - sign in if asked
 ```
 
-The profile (`C:\Users\Ahmed.Ahmed\local_files\edge-debug`) remembers both sessions.
+The debug profile (`edge.user_data_dir`) remembers both sessions, so this is normally needed once.
 
 ## Daily use
 
@@ -89,13 +108,14 @@ $P -m ntc_data_ingest dump --url URL             # list a page's buttons/inputs 
 The workflow never launches its own Chromium (blocked by conditional access / the proxy).
 It checks whether Edge is listening on `http://127.0.0.1:9222`; if not, it closes Edge and
 relaunches it with the debug profile, then attaches over CDP. If Edge does not start from the
-script, start it yourself (Win+R):
+script, start it yourself (Win+R), substituting your `edge.user_data_dir`:
 
 ```
-msedge --remote-debugging-port=9222 --user-data-dir="C:\Users\Ahmed.Ahmed\local_files\edge-debug"
+msedge --remote-debugging-port=9222 --user-data-dir="<edge.user_data_dir>"
 ```
 
-and run again; the script reuses that window. When a sign-in page appears, sign in in the Edge
+and run again; the script reuses that window. The debug profile is separate from your normal
+Edge profile, so sign-ins done there do not carry over automatically. When a sign-in page appears, sign in in the Edge
 window; the script waits (`tableau.login_timeout`, `sharepoint.login_timeout`).
 
 ## Tuning (config.yaml)
