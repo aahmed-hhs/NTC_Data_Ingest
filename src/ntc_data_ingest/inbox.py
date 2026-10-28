@@ -1,0 +1,79 @@
+"""Step 1: find the newest RFI workbook, decrypt it, and return the deduped A-number list."""
+from __future__ import annotations
+
+import io
+import re
+from pathlib import Path
+from typing import Iterable
+
+import msoffcrypto
+import openpyxl
+
+
+def newest_file(inbox: str | Path, pattern: str) -> Path:
+    folder = Path(inbox)
+    if not folder.is_dir():
+        raise FileNotFoundError(f"Inbox folder does not exist: {folder}")
+    files = [p for p in folder.glob(pattern) if p.is_file() and not p.name.startswith("~$")]
+    if not files:
+        raise FileNotFoundError(f"No files matching {pattern!r} in {folder}")
+    return max(files, key=lambda p: p.stat().st_mtime)
+
+
+def open_workbook(path: str | Path, password: str | None):
+    """Open an .xlsx that may be protected with an Excel 'open' password."""
+    with open(path, "rb") as fh:
+        office = msoffcrypto.OfficeFile(fh)
+        if office.is_encrypted():
+            if not password:
+                raise ValueError(f"{Path(path).name} is encrypted but no password is configured")
+            office.load_key(password=password)
+            buf = io.BytesIO()
+            office.decrypt(buf)
+            buf.seek(0)
+            return openpyxl.load_workbook(buf, read_only=True, data_only=True)
+    return openpyxl.load_workbook(path, read_only=True, data_only=True)
+
+
+def _find_column(ws, header: str | None) -> int:
+    """1-based column index whose header matches (case/space-insensitive)."""
+    if not header:
+        return 1
+    want = re.sub(r"\s+", " ", header).strip().lower()
+    for row in ws.iter_rows(min_row=1, max_row=5, values_only=True):
+        for idx, cell in enumerate(row, start=1):
+            if cell is None:
+                continue
+            got = re.sub(r"\s+", " ", str(cell)).strip().lower()
+            if got == want:
+                return idx
+    raise ValueError(f"Column header {header!r} not found in sheet {ws.title!r}")
+
+
+def extract_anumbers(values: Iterable, pattern: str = r"\d{9}") -> list[str]:
+    """Split every cell (cells can contain several numbers separated by newlines/commas),
+    keep each A-number once, preserving first-seen order."""
+    rx = re.compile(pattern)
+    seen: dict[str, None] = {}
+    for v in values:
+        if v is None:
+            continue
+        if isinstance(v, float) and v.is_integer():
+            v = int(v)
+        for m in rx.findall(str(v)):
+            seen.setdefault(m, None)
+    return list(seen.keys())
+
+
+def read_anumbers(path: str | Path, password: str | None, sheet: str | None,
+                  column: str | None, pattern: str) -> tuple[list[str], int]:
+    """Return (deduped A-numbers, number of data rows read)."""
+    wb = open_workbook(path, password)
+    try:
+        ws = wb[sheet] if sheet else wb.worksheets[0]
+        col = _find_column(ws, column)
+        raw = [row[0] for row in ws.iter_rows(min_row=2, min_col=col, max_col=col, values_only=True)]
+    finally:
+        wb.close()
+    raw = [v for v in raw if v not in (None, "")]
+    return extract_anumbers(raw, pattern), len(raw)

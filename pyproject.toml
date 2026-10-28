@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ntc-data-ingest"
+version = "0.1.0"
+description = "Dedupe A-numbers from the RFI workbook, paste into the Tableau Vetting Information dashboard, download the table as CSV."
+requires-python = ">=3.9"
+dependencies = [
+    "playwright>=1.44",
+    "pyyaml>=6",
+    "openpyxl>=3.1",
+    "msoffcrypto-tool>=5",
+    "pyperclip>=1.8",
+]
+
+[project.scripts]
+ntc-data-ingest = "ntc_data_ingest.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,134 @@
+# NTC Data Ingest configuration
+# Steps 1-6: decrypt the RFI workbook, dedupe the A-numbers, paste them into the Tableau
+#            "Vetting Information" dashboard and download the table as Excel
+# Steps 7-9: run Mjolnir's Portal Extractor processing (vetting table + NTC derog workbook)
+#            and save the processed Excel - same result as the web page, no clicking
+# Step 10:   download a copy of the DV Sponsor Vetting Backlog Tracker from SharePoint (into inbox)
+# Step 11:   paste the vetting table rows into the tracker copy; save the result in the output folder
+# Step 12:   Mjolnir Report Generator: DS + SVP Word reports for the cases added in this run
+
+input:
+  # Folder you drop the RFI workbook into (relative paths are inside the project folder).
+  # The newest file matching `pattern` is used.
+  inbox: "inbox"
+  pattern: "*RFI*.xlsx"        # only the RFI workbook counts as input
+  password: ""
+  sheet: "Person"              # null = first sheet
+  column: "UAC A Num"          # header text (case-insensitive); null = first column
+  anumber_regex: "\\d{9}"      # what counts as an A-number inside a cell
+
+output:
+  # Everything the script creates goes under output/<run date>/ :
+  #   debug/      screenshots + page dumps + a_numbers.txt
+  #   downloads/  files fetched (Tableau vetting table, SharePoint tracker copy)
+  #   top level   processed_portal_data_<stamp>.xlsx and the updated tracker
+  root: "output"
+  date_format: "%Y-%m-%d"
+  debug_subdir: "debug"
+  downloads_subdir: "downloads"
+  table_name: "vetting_table.xlsx"   # the Tableau download (Excel - Mjolnir needs .xlsx)
+  list_name: "a_numbers.txt"   # deduped list (audit trail, in debug/)
+  # If a run for today already exists: overwrite | suffix (vetting_table_2.csv, ...)
+  on_existing: "suffix"
+
+edge:
+  cdp_url: "http://127.0.0.1:9222"
+  exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
+  user_data_dir: "C:\\Users\\Ahmed.Ahmed\\local_files\\edge-debug"
+  relaunch_if_running: false   # true = always taskkill + relaunch the debug profile
+  startup_timeout: 45          # seconds to wait for CDP after launching Edge
+  # Edge's download folder; used as a fallback if Playwright does not see the download event.
+  downloads_dir: "C:\\Users\\Ahmed.Ahmed\\Downloads"
+
+tableau:
+  url: "https://uctableau.acf.hhs.gov/#/site/UACPortal/views/VettingInformation/VettingInformation?:iid=2"
+  expected_host: "uctableau.acf.hhs.gov"
+  login_timeout: 300           # seconds to wait for the dashboard (gives you time to sign in)
+  paste_box_label: "Copy and Paste"   # text next to the parameter box
+  paste_box_selector: "textarea.QueryBox"   # the paste box (from the page dump); null = auto-detect
+  # The widget only reacts to a real paste event, so these are tried in order until the
+  # numbers show up in its list:  clipboard = OS clipboard + CDP "Paste" command,
+  # event = synthetic paste event carrying the text, type = plain typing + Enter (last resort)
+  paste_methods: ["event", "clipboard", "type"]
+  paste_verify_seconds: 15     # how long to wait for the list to populate after each attempt
+  paste_delimiter: "\n"        # how the numbers are joined before pasting
+  press_enter_after_paste: true  # only used by the 'type' method
+  clear_list_button_text: "Clear List"   # clicked before pasting so old numbers do not linger; null = skip
+  after_clear_seconds: 3
+  table_timeout: 120           # seconds to wait for an A-number to appear in the table
+  settle_seconds: 8            # extra wait after the table shows data ("need to wait a little")
+  download_button_text: "Download Table"
+  download_button_selector: null       # optional CSS override
+  # "Download Table" opens Tableau's "Download Crosstab" dialog:
+  dialog_title: "Download Crosstab"
+  dialog_sheet: "Vetting Table"   # sheet to tick in the dialog (Download stays disabled until one is ticked)
+  dialog_format: "excel"       # csv | excel  (Mjolnir reads the table with pandas.read_excel)
+  dialog_timeout: 60           # seconds to wait for the dialog to appear
+  download_timeout: 120        # seconds to wait for the file after clicking the dialog's Download
+  attempts: 3                  # whole Tableau sequence is retried on a reloaded page if Tableau loses its connection
+  reconnect_wait: 8            # seconds to give the 'Reconnect' link before reloading instead
+  diagnostics: true            # save NN_stage.png + NN_stage.txt (visible buttons/inputs) into output/<date>/debug/
+
+mjolnir:
+  enabled: true
+  root: "C:\\Users\\Ahmed.Ahmed\\local_files\\projects\\mjolnir"
+  python: null                 # null = <root>\.venv\Scripts\python.exe
+  # Portal Extractor "Select Mode". The NTC derog option exists for these two:
+  #   release_requests | pending_orr_appointments
+  mode: "pending_orr_appointments"
+  # The NTC derog workbook is the same RFI file used in step 1 (same password).
+  derog_from_input: true
+  derog_path: null             # set a path here to use a different derog workbook instead
+  output_name: "processed_portal_data_{stamp}.xlsx"   # {stamp}=MM-DD-YYYY_HHMM, {date}=folder date
+
+sharepoint:
+  enabled: true
+  # The normal link to the workbook (the sourcedoc GUID and site are read from it).
+  url: "https://hhsgov.sharepoint.com/:x:/r/sites/ORRVettingORR/_layouts/15/doc2.aspx?sourcedoc=%7B32E2E293-CED7-4344-BF44-A1D484D2B44F%7D&file=DV%20Sponsor%20Vetting%20Backlog%20Tracker.xlsx&action=default&mobileredirect=true&isSPOFile=1"
+  download_url: null           # optional override of the derived .../_layouts/15/download.aspx?UniqueId=... URL
+  save_dir: null               # null = output/<date>/downloads/ (set a path to override)
+  save_as: null                # null = keep SharePoint's file name; or e.g. "Backlog Tracker {date}.xlsx"
+  on_existing: "overwrite"     # replace the previous copy in save_dir (suffix = keep old copies)
+  download_timeout: 120
+  login_timeout: 300           # time allowed for you to sign in if SharePoint asks
+
+tracker:
+  enabled: true
+  source: null                 # null = newest "DV Sponsor Vetting Backlog Tracker*.xlsx" in output/<date>/downloads/
+  source_pattern: "DV Sponsor Vetting Backlog Tracker*.xlsx"
+  sheet: "Pending ORR Appointments"
+  start_column: "UAC JOURNEY STATEMENT"   # header of the first column the block is pasted into
+  key_columns: ["TRACKING NUMBER", "UAC A #", "SPONSOR LAST NAME"]   # used to find the last filled row
+  rows_from: "processed"       # processed (Mjolnir output, columns line up with the sheet) | vetting_table (raw)
+  copy_style_from_row_above: true
+  carry_formulas_down: true    # AGE / TENDER AGE FLAG / AGE OUT FLAG / UAC Duplicate A# Flag from the row above
+  date_columns: ["SPONSOR DOB", "UAC DOB"]   # text dates (MM/DD/YYYY) stored as real dates
+  borders: "thin"              # border style for every cell of the new rows (null = leave as is)
+  derog_date_column: "DATE DEROG RECEIVED FROM NTC"   # filled from the date in the RFI file name
+  iab_date_column: "DATE IAB RECEIVED THE CASE"       # asked at the start of the run (or --iab-date)
+  ask_iab_date: true
+  tracking_number:
+    enabled: true
+    column: "TRACKING NUMBER"
+    prefix: "ORR_DS#"          # continues from the highest number already in the column
+    group_by: ["SPONSOR FIRST NAME", "SPONSOR LAST NAME"]   # same sponsor = same tracking number
+  sibling_fill:
+    enabled: true              # Color Legend "SIBLING GROUP": theme colour 5 (Accent 2, orange) lighter 80%, whole row;
+    theme: 5                   # steps to lighter 60% / 40% when the group directly follows another sibling group
+  output_name: "{stem} {date}.xlsx"   # the final result, saved at the top of output/<date>/
+
+reports:
+  enabled: true
+  sheet: "Pending ORR Appointments"
+  id_column: "TRACKING NUMBER"      # file naming + filter column (must be a template tag: trackingnumber)
+  filter_to_new_rows: true          # only the tracking numbers created by step 11
+  append_ssn: true                  # "Append SSN Verification Info?" = Yes
+  templates_dir: null               # null = <mjolnir.root>\Templates
+  subdir: "reports"                 # output/<date>/reports/<run name>/*.docx
+  runs:
+    - name: "DS"
+      template_pattern: "DS_Template*.docx"    # newest match in templates_dir
+      suffix: "_Pending ORR Appointment"
+    - name: "SVP"
+      template_pattern: "SVP_Template*.docx"
+      suffix: "_Sponsor Vetting Packet"
