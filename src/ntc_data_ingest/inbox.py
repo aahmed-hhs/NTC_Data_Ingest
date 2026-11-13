@@ -16,7 +16,10 @@ def newest_file(inbox: str | Path, pattern: str) -> Path:
         raise FileNotFoundError(f"Inbox folder does not exist: {folder}")
     files = [p for p in folder.glob(pattern) if p.is_file() and not p.name.startswith("~$")]
     if not files:
-        raise FileNotFoundError(f"No files matching {pattern!r} in {folder}")
+        raise FileNotFoundError(
+            f"Please put NTC results in inbox folder: {folder}\n"
+            f"  (looking for a file matching {pattern!r}; after a successful run the file is moved into\n"
+            "   that run's input\\ folder, so an empty inbox usually means it was already processed)")
     # newest by the later of modified / created time: a file copied in from elsewhere keeps its
     # old "modified" date on Windows, but gets a fresh creation time
     return max(files, key=lambda p: max(p.stat().st_mtime, p.stat().st_ctime))

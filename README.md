@@ -155,6 +155,13 @@ window; the script waits (`tableau.login_timeout`, `sharepoint.login_timeout`).
 * **Reports show a blank age** - the report step must run from the workflow (it prepares the
   values); don't point Mjolnir's web page at a tracker saved by this tool without opening and
   saving it in Excel first.
+* **Report run fails with "invalid literal for int()" / "The tracker has text where Mjolnir's Report
+  Generator needs a number"** - a numeric tracker column (e.g. `Number of Times SSN Appears`,
+  `Number of UACs For Sponsor`, `AGE`) contains text. Rows pasted from a web view or email often
+  carry a non-breaking space in every empty cell. Blank-looking cells are cleared automatically in
+  the report-input copy (the console says which columns/rows); if a cell holds real text such as
+  `pending`, the step stops and names the column and rows - fix those cells in the tracker.
+  Mjolnir's own Report Generator page fails on such cells too.
 * Saving through Python drops the SharePoint sensitivity-label metadata and print settings of the
   tracker copy; everything visible in Excel (sheets, formulas, validations, conditional formats,
   pivot) is preserved.

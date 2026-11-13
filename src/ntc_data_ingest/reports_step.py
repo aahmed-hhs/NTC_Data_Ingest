@@ -62,11 +62,82 @@ def flag_values(dob, today: dt.date | None = None) -> tuple:
     return age, tender, age_out
 
 
+def _norm_key(s) -> str:
+    """The normalisation Mjolnir applies to column names and type-config keys."""
+    s = str(s).casefold()
+    for ch in ("#", " ", "(", ")", "-"):
+        s = s.replace(ch, "")
+    return s
+
+
+_TYPE_KEYS = {"Pending ORR Appointments": "col_types_pending_orr",
+              "Release Requests": "col_types_release_requests"}
+
+
+def _numeric_columns(cfg, sheet: str) -> set[str]:
+    """Normalised names of the columns Mjolnir casts to a numeric type (Int64, float, ...) for
+    this sheet. Mjolnir applies those casts with a strict astype(), so one stray text cell in
+    such a column aborts the whole report run."""
+    import yaml
+    path = Path(cfg.mjolnir.root) / "config" / "col_types_config.yaml"
+    key = _TYPE_KEYS.get(sheet)
+    if not key or not path.is_file():
+        return set()
+    types = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get(key) or {}
+    return {_norm_key(k) for k, v in types.items() if str(v).lower().startswith(("int", "float"))}
+
+
+def _is_blankish(v) -> bool:
+    """Text that looks empty: '', spaces, non-breaking spaces (\\xa0), zero-width characters."""
+    return isinstance(v, str) and v.replace("\u200b", "").replace("\ufeff", "").strip() == ""
+
+
+def _clean_numeric_columns(ws, cfg, sheet: str, log) -> None:
+    """In the report-input copy only: blank-looking text in numeric columns becomes a truly empty
+    cell (pasted rows often carry a non-breaking space in every empty cell). Real non-numeric
+    text is reported clearly instead of crashing Mjolnir with a bare pandas traceback."""
+    wanted = _numeric_columns(cfg, sheet)
+    cols = {c.column: str(c.value).strip() for c in ws[1] if c.value is not None and _norm_key(c.value) in wanted}
+    if not cols:
+        return
+    cleaned = {c: [] for c in cols}
+    bad = {c: [] for c in cols}
+    for (r, c), cell in ws._cells.items():
+        if r == 1 or c not in cols:
+            continue
+        v = cell.value
+        if not isinstance(v, str) or v.startswith("="):   # numbers, dates, formulas: leave alone
+            continue
+        if _is_blankish(v):
+            cell.value = None
+            cleaned[c].append(r)
+            continue
+        try:
+            float(v.replace(",", ""))
+        except ValueError:
+            bad[c].append((r, v))
+    for c, rows in cleaned.items():
+        if rows:
+            rows.sort()
+            log(f"  report input: cleared {len(rows)} blank-looking cell(s) in '{cols[c]}' "
+                f"(rows {rows[0]}-{rows[-1]}; the tracker itself is unchanged)")
+    problems = [(cols[c], sorted(b)) for c, b in bad.items() if b]
+    if problems:
+        lines = []
+        for name, b in problems:
+            shown = ", ".join(f"row {r}: {v!r}" for r, v in b[:5])
+            lines.append(f"  - '{name}': {shown}" + (f" (+{len(b) - 5} more)" if len(b) > 5 else ""))
+        raise RuntimeError("The tracker has text where Mjolnir's Report Generator needs a number:\n"
+                           + "\n".join(lines)
+                           + "\n  Correct or clear those cells in the tracker (SharePoint), then run again.")
+
+
 def build_report_input(cfg, tracker_path: Path, sheet: str, new_rows: list[int], out_path: Path, log) -> Path:
     """Copy of the updated tracker with computed values in the new rows' formula columns."""
     log("Preparing report input (formula values for the new rows)...")
     wb = openpyxl.load_workbook(tracker_path)
     ws = wb[sheet]
+    _clean_numeric_columns(ws, cfg, sheet, log)
     hdr = {" ".join(str(c.value).split()).upper(): c.column for c in ws[1] if c.value is not None}
     dob_c, age_c, tender_c, ageout_c = (hdr.get(k) for k in ("UAC DOB", "AGE", "TENDER AGE FLAG", "AGE OUT FLAG"))
     for r in new_rows:

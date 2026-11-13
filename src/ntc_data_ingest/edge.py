@@ -38,6 +38,8 @@ def launch_edge(exe: str, user_data_dir: str, port: int, url: str | None = None)
         f"--user-data-dir={user_data_dir}",
         "--no-first-run",
         "--no-default-browser-check",
+        # keep session cookies (e.g. Tableau Server's login) across restarts of the debug profile
+        "--restore-last-session",
     ]
     if url:
         args.append(url)
