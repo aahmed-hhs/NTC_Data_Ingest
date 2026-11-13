@@ -75,7 +75,7 @@ output\2026-10-28\run_02_1127\
   processed_portal_data_<stamp>.xlsx                    Mjolnir Portal Extractor output
   DV Sponsor Vetting Backlog Tracker 2026-10-28.xlsx    tracker with the new cases appended
   reports\DS\   ORR_DS#NNNN_Pending ORR Appointment.docx
-  reports\SVP\  ORR_DS#NNNN_Sponsor Vetting Packet.docx
+  reports\SVP\  ORR_DS#NNNN_Screening Vetting Packet.docx
 ```
 
 The single-step commands below work inside the **latest run folder of the day** unless you pass
@@ -162,9 +162,11 @@ window; the script waits (`tableau.login_timeout`, `sharepoint.login_timeout`).
   the report-input copy (the console says which columns/rows); if a cell holds real text such as
   `pending`, the step stops and names the column and rows - fix those cells in the tracker.
   Mjolnir's own Report Generator page fails on such cells too.
-* Saving through Python drops the SharePoint sensitivity-label metadata and print settings of the
-  tracker copy; everything visible in Excel (sheets, formulas, validations, conditional formats,
-  pivot) is preserved.
+* The tracker copy is rewritten by Python (openpyxl). All cell text and formulas, whole-cell formatting
+  (fills, bold, borders), column widths, validations, conditional formats, the pivot table and the
+  formatting *inside* cells (bold or coloured parts of a note) are preserved - this was checked against
+  the downloaded copy cell by cell. Not carried over: the SharePoint sensitivity-label metadata, printer
+  settings, and the stored results of formulas (Excel recalculates them when the file is opened).
 
 ## Layout
 

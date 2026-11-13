@@ -136,4 +136,4 @@ reports:
       suffix: "_Pending ORR Appointment"
     - name: "SVP"
       template_pattern: "SVP_Template*.docx"
-      suffix: "_Sponsor Vetting Packet"
+      suffix: "_Screening Vetting Packet"

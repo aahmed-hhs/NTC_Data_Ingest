@@ -31,7 +31,26 @@ def main() -> int:
     sys.path.insert(0, os.getcwd())  # so `import src.portal_extractor...` resolves
 
     import pandas as pd
+    import src.portal_extractor.main as pe
     from src.portal_extractor.main import process_portal_data
+
+    # NTC sometimes sends the derog sheet with a misspelled header (e.g. "STAUS"); Mjolnir needs "status".
+    _typos = {"staus", "stauts", "statu", "satus", "statsu"}
+    _orig_read = pe.read_excel_merged
+
+    def _read_fixed(*a, **kw):
+        df = _orig_read(*a, **kw)
+        try:
+            for col in list(df.columns):
+                if str(col).strip().lower() in _typos and not any(
+                        str(c).strip().lower() == "status" for c in df.columns):
+                    print(f"NOTE: derog column {col!r} read as 'STATUS'", flush=True)
+                    df = df.rename(columns={col: "STATUS"})
+        except Exception:
+            pass
+        return df
+
+    pe.read_excel_merged = _read_fixed
 
     fd, tmp_csv = tempfile.mkstemp(suffix=".csv")
     os.close(fd)

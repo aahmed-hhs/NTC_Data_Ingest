@@ -99,6 +99,8 @@ def cmd_run(cfg, args) -> int:
     from .tableau import fetch_vetting_table
 
     src, anums = _step1(cfg, args.file)
+    from .checks import precheck_rfi
+    precheck_rfi(src, cfg.input.password, cfg.input.sheet, log=log)
     out = _run_folder(cfg, args, new=True)
     _write_list(cfg, out, anums)
 
@@ -119,6 +121,8 @@ def cmd_run(cfg, args) -> int:
         result = _step_mjolnir(cfg, src, table_path, out)
         log("")
         log(f"Processed file : {result}")
+        from .checks import check_ntc_field
+        check_ntc_field(Path(result), anums, log=log)
 
     if getattr(cfg, "sharepoint", None) and getattr(cfg.sharepoint, "enabled", True) and not args.skip_sharepoint:
         log("")

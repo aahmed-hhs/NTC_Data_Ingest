@@ -14,6 +14,7 @@ from copy import copy
 from pathlib import Path
 
 import openpyxl
+from openpyxl.cell.rich_text import CellRichText
 from openpyxl.formula.translate import Translator
 from openpyxl.styles import Border, Color, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -39,6 +40,11 @@ def _rows_with_values(ws) -> dict[int, dict[int, object]]:
         if v not in (None, ""):
             out.setdefault(r, {})[c] = v
     return out
+
+
+def _plain(v):
+    """Plain text of a cell value (a rich-text cell is a CellRichText, not a str)."""
+    return str(v) if isinstance(v, CellRichText) else v
 
 
 def _is_formula(v) -> bool:
@@ -114,7 +120,7 @@ def _next_tracking_number(existing: dict[int, dict[int, object]], col: int, pref
     rx = re.compile(re.escape(prefix) + r"\s*(\d+)", re.I)
     best, width = 0, 3
     for cells in existing.values():
-        v = cells.get(col)
+        v = _plain(cells.get(col))
         if isinstance(v, str):
             m = rx.search(v)
             if m:
@@ -304,7 +310,9 @@ def paste_into_tracker(cfg, source_path: Path, out_dir: Path, log=print,
     log(f"Rows to paste  : {len(rows)} x {len(header)} columns from {source_path.name}")
 
     log(f"Opening tracker: {tracker_path.name} ...")
-    wb = openpyxl.load_workbook(tracker_path)
+    # rich_text=True keeps the formatting INSIDE cells (bold / coloured parts of a note); without it every
+    # such cell is silently flattened to plain text on save
+    wb = openpyxl.load_workbook(tracker_path, rich_text=True)
     ws = wb[t.sheet]
     hmap = _header_map(ws)
     start_col = hmap.get(_norm(t.start_column))
@@ -336,6 +344,19 @@ def paste_into_tracker(cfg, source_path: Path, out_dir: Path, log=print,
     max_col = ws.max_column
     n_formulas = 0
 
+    # For every column, find the nearest data row at/above `last` that holds a formula (not just the last
+    # row, which may hold a typed value), so AGE / TENDER AGE FLAG / AGE OUT FLAG etc. always stay formulas.
+    formula_src: dict[int, int] = {}
+    if fill_formulas and last > 1:
+        all_cols = {c for r_ in range(max(2, last - 200), last + 1) for c in existing.get(r_, {})}
+        for col in all_cols:
+            for r_ in range(last, max(1, last - 200), -1):
+                if _is_formula(existing.get(r_, {}).get(col)):
+                    formula_src[col] = r_
+                    break
+    always_formula = {hmap[_norm(h)] for h in getattr(t, "always_formula_columns",
+                      ["AGE", "TENDER AGE FLAG", "AGE OUT FLAG"]) if _norm(h) in hmap}
+
     for i, row in enumerate(rows):
         r = first_new + i
         written: set[int] = set()
@@ -348,16 +369,16 @@ def paste_into_tracker(cfg, source_path: Path, out_dir: Path, log=print,
             if copy_style and last > 1:
                 _inherit_style(ws.cell(last, col), c)
         if fill_formulas and last > 1:
-            for col, v in existing.get(last, {}).items():
-                if col in written and ws.cell(r, col).value not in (None, ""):
+            for col, src_row in formula_src.items():
+                if (col in written and ws.cell(r, col).value not in (None, "")
+                        and col not in always_formula):
                     continue  # the paste supplied a value here
-                if _is_formula(v):
-                    src = ws.cell(last, col)
-                    dst = ws.cell(r, col)
-                    _translate(src, dst)
-                    if copy_style:
-                        _inherit_style(src, dst)
-                    n_formulas += 1
+                src = ws.cell(src_row, col)
+                dst = ws.cell(r, col)
+                _translate(src, dst)
+                if copy_style:
+                    _inherit_style(src, dst)
+                n_formulas += 1
 
     new_rows = list(range(first_new, first_new + len(rows)))
     for hname, value in (fixed_values or {}).items():
@@ -382,9 +403,19 @@ def paste_into_tracker(cfg, source_path: Path, out_dir: Path, log=print,
     _assign_tracking_numbers(ws, new_rows, hmap, existing, t, log)
     _highlight_sibling_groups(ws, new_rows, hmap, last_header_col, t, log)
 
-    name = getattr(t, "output_name", "{stem} {date}.xlsx").format(
+    if fill_formulas:
+        for col in sorted(always_formula):
+            if col not in formula_src:
+                log(f"WARNING: no formula found above row {first_new} in {get_column_letter(col)}; "
+                    f"{ws.cell(1, col).value or get_column_letter(col)} left as pasted")
+                continue
+            bad = [r for r in new_rows if not _is_formula(ws.cell(r, col).value)]
+            if bad:
+                log(f"WARNING: {get_column_letter(col)} is not a formula in rows {bad[:5]}")
+    name = getattr(t, "output_name","{stem} {date}.xlsx").format(
         stem=tracker_path.stem, date=dt.date.today().strftime(cfg.output.date_format))
     target = out_dir / name
+    wb.calculation.fullCalcOnLoad = True   # no cached results are stored; make Excel calculate on open
     try:
         wb.save(target)
     except PermissionError:
@@ -407,4 +438,50 @@ def paste_into_tracker(cfg, source_path: Path, out_dir: Path, log=print,
             v = ws.cell(r, tn_col).value
             if v and v not in numbers:
                 numbers.append(str(v))
+    new_only = None
+    if getattr(t, "new_rows_file", True):
+        try:
+            new_only = _write_new_rows_only(ws, new_rows, last_header_col, target, log)
+        except Exception as exc:  # never lose the main output because of this extra file
+            log(f"  (could not write the new-rows-only file: {exc})")
     return TrackerResult(target, new_rows, numbers)
+
+
+def _write_new_rows_only(ws, new_rows: list[int], last_col: int, full_path: Path, log) -> Path:
+    """Second workbook with just the header row and the rows this run added (formulas re-pointed)."""
+    nb = openpyxl.Workbook()
+    # Fills/fonts may use theme colours (theme index + tint); a fresh workbook has Office's default theme,
+    # which renders them differently, so reuse the tracker's own theme.
+    theme = getattr(ws.parent, "loaded_theme", None)
+    if theme:
+        nb.loaded_theme = theme
+    ns = nb.active
+    ns.title = ws.title
+    for col in range(1, last_col + 1):
+        letter = get_column_letter(col)
+        if letter in ws.column_dimensions and ws.column_dimensions[letter].width:
+            ns.column_dimensions[letter].width = ws.column_dimensions[letter].width
+    for dst_r, src_r in enumerate([1] + list(new_rows), start=1):
+        for col in range(1, last_col + 1):
+            s = ws.cell(src_r, col)
+            d = ns.cell(dst_r, col)
+            if _is_formula(s.value):
+                _translate(s, d)
+            else:
+                d.value = _plain(s.value)
+            if s.has_style:
+                d.font, d.fill, d.border = copy(s.font), copy(s.fill), copy(s.border)
+                d.number_format, d.alignment = s.number_format, copy(s.alignment)
+    ns.freeze_panes = "A2"
+    nb.calculation.fullCalcOnLoad = True
+    path = full_path.with_name(f"{full_path.stem} - new rows only{full_path.suffix}")
+    try:
+        nb.save(path)
+    except PermissionError:
+        n = 2
+        while (alt := path.with_name(f"{path.stem}_{n}{path.suffix}")).exists():
+            n += 1
+        path = alt
+        nb.save(path)
+    log(f"New rows only  : {path.name} ({len(new_rows)} rows)")
+    return path

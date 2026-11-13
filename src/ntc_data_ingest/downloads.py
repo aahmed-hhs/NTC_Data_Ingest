@@ -53,11 +53,18 @@ def candidate_download_dirs(cfg, log=print) -> list[Path]:
     return found
 
 
-def newest_file_since(folder: Path, since: float,
-                      exts=(".csv", ".xlsx", ".xls", ".xlsm", ".tsv", ".txt")) -> Optional[Path]:
+_TEMP_SUFFIXES = (".crdownload", ".tmp", ".partial")
+_KNOWN_EXTS = (".csv", ".xlsx", ".xls", ".xlsm", ".tsv", ".txt", ".pdf", ".docx", ".pptx", ".zip")
+
+
+def newest_file_since(folder: Path, since: float, exts=_KNOWN_EXTS) -> Optional[Path]:
+    """Newest finished file in `folder` modified after `since`. exts=None accepts any extension
+    (used for our own staging folder, where every finished file is the one we asked for)."""
     try:
         cands = [p for p in folder.glob("*") if p.is_file()
-                 and p.stat().st_mtime >= since and p.suffix.lower() in exts]
+                 and p.stat().st_mtime >= since
+                 and not p.name.lower().endswith(_TEMP_SUFFIXES)
+                 and (exts is None or p.suffix.lower() in exts)]
     except Exception:
         return None
     return max(cands, key=lambda p: p.stat().st_mtime) if cands else None
@@ -128,6 +135,14 @@ class DownloadCatcher:
     def canceled(self) -> bool:
         return any(e.get("state") == "canceled" for e in self.progress) and not self.completed
 
+    def _pause(self, seconds: float) -> None:
+        """Sleep while letting Playwright deliver pending browser events (a plain time.sleep starves
+        them, so the 'download completed' notification could arrive too late or never)."""
+        try:
+            self.page.wait_for_timeout(seconds * 1000)
+        except Exception:
+            time.sleep(seconds)
+
     def wait(self, timeout: float, rename: Callable[[str], str] | None = None,
              on_tick: Callable[[float], None] | None = None) -> Path:
         """Block until a file arrives; move it into out_dir and return the final path."""
@@ -135,6 +150,7 @@ class DownloadCatcher:
         fallback_dirs = candidate_download_dirs(self.cfg, self.log)
         deadline = time.time() + timeout
         announced = False
+        last_sig, stable_since = None, 0.0
         while time.time() < deadline:
             if self.begin and not announced:
                 announced = True
@@ -142,9 +158,19 @@ class DownloadCatcher:
             if self.canceled:
                 break
             if self.completed:
-                found = newest_file_since(self.staging, self.started - 1)
+                found = newest_file_since(self.staging, self.started - 1, exts=None)
                 if found:
                     return self._finish(found, rename, on_existing)
+            else:
+                # no completion event (yet): a finished file in our own staging folder that has
+                # stopped changing is the download
+                found = newest_file_since(self.staging, self.started - 1, exts=None)
+                if found is not None and not list(self.staging.glob("*.crdownload")):
+                    sig = (found.name, found.stat().st_size)
+                    if sig != last_sig:
+                        last_sig, stable_since = sig, time.time()
+                    elif time.time() - stable_since >= 1.5:
+                        return self._finish(found, rename, on_existing)
             for d in fallback_dirs:
                 found = newest_file_since(d, self.started - 1)
                 if found:
@@ -158,8 +184,9 @@ class DownloadCatcher:
                 return target
             if on_tick:
                 on_tick(time.time() - self.started)
-            time.sleep(1)
-        state = "was canceled by Edge" if self.canceled else "never started"
+            self._pause(1)
+        state = ("was canceled by Edge" if self.canceled
+                 else "started but did not finish in time" if self.begin else "never started")
         raise TimeoutError(f"download {state}")
 
     def _finish(self, found: Path, rename, on_existing) -> Path:
