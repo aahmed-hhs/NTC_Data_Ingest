@@ -33,10 +33,24 @@ def find_config(explicit: str | None = None) -> Path:
     raise FileNotFoundError("config.yaml not found (run from the project folder or pass --config)")
 
 
+def _merge(base: dict, extra: dict) -> dict:
+    """Overlay extra on base, section by section."""
+    for k, v in extra.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            _merge(base[k], v)
+        else:
+            base[k] = v
+    return base
+
+
 def load_config(explicit: str | None = None) -> SimpleNamespace:
     path = find_config(explicit)
     with open(path, "r", encoding="utf-8") as fh:
         raw = yaml.safe_load(fh) or {}
+    local = path.with_name("config.local.yaml")   # secrets; ignored by Git
+    if local.is_file():
+        with open(local, "r", encoding="utf-8") as fh:
+            _merge(raw, yaml.safe_load(fh) or {})
     cfg = _ns(raw)
     cfg._path = str(path)
     cfg._root = str(path.resolve().parent)

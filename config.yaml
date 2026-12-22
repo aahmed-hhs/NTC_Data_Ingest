@@ -74,6 +74,10 @@ tableau:
   reconnect_wait: 8            # seconds to give the 'Reconnect' link before reloading instead
   diagnostics: true            # save NN_stage.png + NN_stage.txt (visible buttons/inputs) into output/<date>/debug/
 
+dedupe:
+  enabled: true                # same UAC A# more than once in the vetting table -> keep the newest
+  popup: true                  # also show a Windows pop-up (console + debug/duplicates_removed.txt always)
+
 mjolnir:
   enabled: true
   root: "C:\\Users\\Ahmed.Ahmed\\local_files\\projects\\mjolnir"

@@ -115,6 +115,21 @@ def cmd_run(cfg, args) -> int:
         table_path = fetch_vetting_table(cfg, anums, out, cdp_url, log=log)
         log(f"Saved table    : {table_path}")
 
+    dupes = None
+    dcfg = getattr(cfg, "dedupe", None)
+    if dcfg is None or getattr(dcfg, "enabled", True):
+        from .dedupe import dedupe_vetting_table, notify
+        from .paths import debug_dir
+        table_path = Path(table_path)
+        res = dedupe_vetting_table(table_path, table_path.with_name(table_path.stem + "_deduped.xlsx"), log=log)
+        if res.changed:
+            dupes = res
+            table_path = res.path
+            notify(res, debug_dir(cfg, out), popup=getattr(dcfg, "popup", True), log=log)
+            log(f"Cleaned table  : {table_path}  (original kept: {table_path.name.replace('_deduped', '')})")
+        else:
+            log("Duplicate check: no duplicate UACs in the vetting table")
+
     result = None
     if getattr(cfg, "mjolnir", None) and getattr(cfg.mjolnir, "enabled", True) and not args.skip_mjolnir:
         log("")
@@ -138,6 +153,12 @@ def cmd_run(cfg, args) -> int:
             if getattr(cfg, "reports", None) and getattr(cfg.reports, "enabled", True) and not args.skip_reports:
                 log("")
                 _step_reports(cfg, tracker_res, out)
+
+    if dupes is not None:      # repeat at the very end so it is not buried in the log
+        from .dedupe import summary_lines
+        log("")
+        for ln in summary_lines(dupes):
+            log(ln)
 
     # all steps done: take the RFI workbook out of the inbox and keep it with the run
     if not args.file:   # only when it came from the inbox

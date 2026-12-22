@@ -30,7 +30,7 @@ RFI workbook (password-protected)          inbox\*RFI*.xlsx
    | `edge.user_data_dir` | any local folder for the dedicated "debug" Edge profile, e.g. `C:\<local>\edge-debug` (pick a folder that is **not** synced by OneDrive) |
    | `edge.exe` | path to `msedge.exe` if it is not in the default location |
    | `edge.downloads_dir` | your Downloads folder (fallback only) |
-   | `input.password` | password of the RFI workbook |
+   | `input.password` | password of the RFI workbook. Put it in `config.local.yaml` (next to `config.yaml`, ignored by Git) as `input:` / `  password: "..."` |
 
    `inbox` and `output` stay relative, inside the project folder.
 
@@ -88,6 +88,7 @@ step's result.
 |---|------|-----|
 | 1 | Read the RFI workbook | `msoffcrypto-tool` opens it with the password in `input.password`; column `UAC A Num` of sheet `Person`. Cells may hold several A-numbers (line breaks); every 9-digit number is kept once, in order. |
 | 2-6 | Tableau | Attaches to debug Edge, fully reloads the dashboard, clicks **Clear List**, pastes the list into the "Copy and Paste UAC Alien Numbers" box with a real paste event, waits for the table, clicks **Download Table**, ticks the "Vetting Table" sheet, picks Excel, clicks Download. Edge is told over CDP to save silently into `downloads\` (bypasses the managed "ask where to save" prompt). If Tableau shows its *Lost connection / Reconnect* banner the sequence is retried on a reloaded page (`tableau.attempts`). |
+| 6b | Duplicate check | If the same `Uac Alien No` appears more than once in the vetting table (Tableau merges the A# across a child's rows), only the record with the newest `uac_assessment_date_completed` is kept (ties: later row). The original download stays as `vetting_table.xlsx`; the cleaned copy `vetting_table_deduped.xlsx` is what the later steps use. You get a console warning (repeated at the end of the run), `debug\duplicates_removed.txt`, and a Windows pop-up (`dedupe.popup`). Turn off with `dedupe.enabled: false`. |
 | 7-9 | Mjolnir Portal Extractor | No browser: runs `process_portal_data()` with Mjolnir's own venv inside the Mjolnir folder, mode `pending_orr_appointments`, with the RFI workbook as the NTC derog sheet, and writes the same Excel the page's download button gives. |
 | 10 | SharePoint | Opens `.../_layouts/15/download.aspx?UniqueId=<guid>` (derived from the tracker link) in debug Edge; the file lands in `downloads\`. |
 | 11 | Tracker update | Pastes the processed rows under their matching headers (O..AQ) at the first empty row; carries AGE / TENDER AGE FLAG / AGE OUT FLAG / UAC Duplicate A# Flag formulas down; stores DOBs as dates; `DATE DEROG RECEIVED FROM NTC` = date in the RFI file name; `DATE IAB RECEIVED THE CASE` = your answer; thin borders; `TRACKING NUMBER` continues from the highest `ORR_DS#` in the column, same sponsor first+last name = same number; sibling groups get the Color Legend fill (Accent 2 lighter 80 %, stepping to 60 % / 40 % when groups are adjacent). New rows never inherit the status colour of the row above. |

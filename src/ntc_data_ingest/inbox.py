@@ -70,12 +70,35 @@ def extract_anumbers(values: Iterable, pattern: str = r"\d{9}") -> list[str]:
     return list(seen.keys())
 
 
+def pick_sheet(wb, sheet: str | None, column: str | None = None, log=print):
+    """The configured sheet if it exists (case/space-insensitive); otherwise the sheet that has the
+    A-number column, else the first sheet. NTC does not always name the sheet the same way."""
+    names = wb.sheetnames
+    if sheet:
+        want = re.sub(r"\s+", " ", sheet).strip().lower()
+        for n in names:
+            if re.sub(r"\s+", " ", n).strip().lower() == want:
+                return wb[n]
+    if column:
+        for n in names:
+            try:
+                _find_column(wb[n], column)
+                if sheet:
+                    log(f"NOTE: sheet {sheet!r} not found; using {n!r} (it has the {column!r} column)")
+                return wb[n]
+            except Exception:
+                continue
+    if sheet:
+        log(f"NOTE: sheet {sheet!r} not found; using the first sheet {names[0]!r}")
+    return wb.worksheets[0]
+
+
 def read_anumbers(path: str | Path, password: str | None, sheet: str | None,
                   column: str | None, pattern: str) -> tuple[list[str], int]:
     """Return (deduped A-numbers, number of data rows read)."""
     wb = open_workbook(path, password)
     try:
-        ws = wb[sheet] if sheet else wb.worksheets[0]
+        ws = pick_sheet(wb, sheet, column)
         col = _find_column(ws, column)
         raw = [row[0] for row in ws.iter_rows(min_row=2, min_col=col, max_col=col, values_only=True)]
     finally:

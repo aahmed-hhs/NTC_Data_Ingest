@@ -43,7 +43,8 @@ def _norm(v) -> str:
 def precheck_rfi(path: Path, password: str | None, sheet: str | None = None, log=print) -> None:
     wb = _load(Path(path), password)
     try:
-        ws = wb[sheet] if sheet else wb.worksheets[0]
+        from .inbox import pick_sheet
+        ws = pick_sheet(wb, sheet, "UAC A Num", log=log)
         headers = {_norm(c.value): c.column for c in ws[1] if c.value is not None}
         problems: list[str] = []
 
