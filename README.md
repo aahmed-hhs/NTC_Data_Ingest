@@ -151,6 +151,12 @@ window; the script waits (`tableau.login_timeout`, `sharepoint.login_timeout`).
   that window (never run it InPrivate).
 * **Tableau "Lost connection"** - handled automatically (Reconnect, then reload and retry); if it
   still fails three times in a row the server is having problems.
+* **"The dialog's Download button stayed disabled" / "Could not get the A-numbers into the dashboard
+  list"** - the pasted numbers never made it into the widget's list (the table stayed empty). This used
+  to happen when the RFI file has a single A-number: Tableau took it as a search. A single A-number is
+  now pasted twice so it goes in as a list. If it still happens, look at `02_after_paste.png`: the
+  number left in the box with an unticked checkbox means the paste was taken as a search. Workaround:
+  download the vetting table by hand and run `run --table <file>`.
 * **The processed rows don't line up in the tracker** - the Mjolnir mode must be
   `pending_orr_appointments` for the "Pending ORR Appointments" sheet.
 * **Reports show a blank age** - the report step must run from the workflow (it prepares the
