@@ -172,11 +172,19 @@ def _list_has(page: Page, number: str) -> bool:
     return False
 
 
-def _wait_list(page: Page, anumbers: list[str], seconds: float) -> bool:
+def _committed(page: Page, box: Locator, number: str) -> bool:
+    """The widget took the number into its list: it is shown on the page AND the paste box is
+    empty again. If the number is still sitting in the box, the widget treated it as a search
+    (the number is then listed with an unticked checkbox and the table stays empty) - this is
+    what happens with a single A-number."""
+    return _list_has(page, number) and not _box_has(box, number)
+
+
+def _wait_list(page: Page, box: Locator, anumbers: list[str], seconds: float) -> bool:
     deadline = time.time() + seconds
     probe = anumbers[-1]  # last one: present only once the whole list was processed
     while time.time() < deadline:
-        if _list_has(page, probe):
+        if _committed(page, box, probe):
             return True
         time.sleep(0.5)
     return False
@@ -219,7 +227,13 @@ _SYNTHETIC_PASTE_JS = """
 
 def _paste_numbers(page: Page, box: Locator, anumbers: list[str], cfg, log) -> None:
     t = cfg.tableau
-    text = t.paste_delimiter.replace("\\n", "\n").join(anumbers)
+    # Tableau handles a pasted LIST reliably (every multi-A# run), but a lone number is often
+    # taken as a search instead. Pasting it twice sends it down the list path; the widget
+    # keeps each value once, so the table still shows just this A-number.
+    values = anumbers * 2 if len(anumbers) == 1 else anumbers
+    if len(anumbers) == 1:
+        log("  single A-number: pasting it twice so Tableau treats it as a list")
+    text = t.paste_delimiter.replace("\\n", "\n").join(values)
     verify = float(getattr(t, "paste_verify_seconds", 15))
     order = list(getattr(t, "paste_methods", None) or ["event", "clipboard", "type"])
 
@@ -253,7 +267,7 @@ def _paste_numbers(page: Page, box: Locator, anumbers: list[str], cfg, log) -> N
             log(f"  paste method '{method}' failed: {exc}")
             continue
 
-        if _wait_list(page, anumbers, verify):
+        if _wait_list(page, box, anumbers, verify):
             log(f"Numbers accepted by the widget (method: {method}).")
             return
         log(f"  method '{method}' did not populate the list; trying next")
